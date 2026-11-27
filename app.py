@@ -19,6 +19,7 @@ from Routes.admin_test_routes import admin_test_bp
 from Routes.student_test_routes import student_test_bp
 from Routes.chatbot_routes import chatbot_bp
 from Routes.admin_live_classManagement import admin_live_class_management_bp
+from Routes.bootcamp_routes import bootcamp_bp
 from config import LocalDevelopmentConfig
 from models import db, User, Role
 
@@ -51,6 +52,7 @@ def create_app():
         app.register_blueprint(student_test_bp)
         app.register_blueprint(chatbot_bp)
         app.register_blueprint(admin_live_class_management_bp)
+        app.register_blueprint(bootcamp_bp)
         setup_default_users(user_datastore)
 
     return app

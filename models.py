@@ -762,3 +762,266 @@ class StudentActivity(db.Model):
     )
 
     student = db.relationship("User", backref=db.backref("activities", lazy=True, cascade="all, delete-orphan"))
+
+
+# -------------------------
+# CODING BOOTCAMPS
+# -------------------------
+
+class Bootcamp(db.Model):
+    __tablename__ = "bootcamps"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(200), nullable=False)
+    slug = db.Column(db.String(200), unique=True, nullable=False, index=True)
+    description = db.Column(db.Text)
+    curriculum = db.Column(db.JSON, default=list)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    registration_start_date = db.Column(db.DateTime(timezone=True))
+    registration_end_date = db.Column(db.DateTime(timezone=True))
+    meeting_link = db.Column(db.String(500))
+    whatsapp_group_link = db.Column(db.String(500))
+    max_participants = db.Column(db.Integer)
+    certificate_enabled = db.Column(db.Boolean, default=True, nullable=False)
+    registration_open = db.Column(db.Boolean, default=True, nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    registrations = db.relationship(
+        "BootcampRegistration",
+        back_populates="bootcamp",
+        cascade="all, delete-orphan",
+        lazy=True,
+    )
+
+
+class BootcampRegistration(db.Model):
+    __tablename__ = "bootcamp_registrations"
+    __table_args__ = (
+        db.UniqueConstraint("bootcamp_id", "email", name="uq_bootcamp_registration_email"),
+        db.UniqueConstraint("bootcamp_id", "phone", name="uq_bootcamp_registration_phone"),
+        db.Index("ix_bootcamp_registration_status", "bootcamp_id", "registration_status"),
+        db.Index("ix_bootcamp_registration_created", "bootcamp_id", "created_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    bootcamp_id = db.Column(db.Integer, db.ForeignKey("bootcamps.id", ondelete="CASCADE"), nullable=False)
+    registration_number = db.Column(db.String(40), unique=True, nullable=False, index=True)
+    full_name = db.Column(db.String(150), nullable=False)
+    email = db.Column(db.String(255), nullable=False, index=True)
+    phone = db.Column(db.String(20), nullable=False, index=True)
+    age_group = db.Column(db.String(50), nullable=False)
+    city = db.Column(db.String(100))
+    state = db.Column(db.String(100))
+    education_level = db.Column(db.String(100), nullable=False)
+    institution_name = db.Column(db.String(200))
+    course = db.Column(db.String(150))
+    year_of_study = db.Column(db.String(50))
+    coding_experience = db.Column(db.String(50))
+    interested_area = db.Column(db.String(100))
+    motivation = db.Column(db.Text)
+    referral_source = db.Column(db.String(100))
+    referral_code = db.Column(db.String(100))
+    terms_accepted = db.Column(db.Boolean, default=False, nullable=False)
+    marketing_consent = db.Column(db.Boolean, default=False, nullable=False)
+    utm_source = db.Column(db.String(100))
+    utm_medium = db.Column(db.String(100))
+    utm_campaign = db.Column(db.String(100))
+    utm_content = db.Column(db.String(100))
+    registration_status = db.Column(db.String(30), default="confirmed", nullable=False)
+    attendance_status = db.Column(db.String(30), default="not_attended", nullable=False)
+    email_sent = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    bootcamp = db.relationship("Bootcamp", back_populates="registrations")
+
+
+class ChatConversation(db.Model):
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        db.Index("ix_chat_conversation_user_activity", "user_id", "updated_at"),
+        db.Index("ix_chat_conversation_guest_activity", "guest_subject_hash", "updated_at"),
+    )
+
+    id = db.Column(db.String(36), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"))
+    guest_subject_hash = db.Column(db.String(64))
+    title = db.Column(db.String(160), nullable=False)
+    language = db.Column(db.String(20), nullable=False, default="english")
+    pending_action = db.Column(db.JSON)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    messages = db.relationship(
+        "ChatMessage",
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ChatMessage.created_at",
+    )
+
+
+class ChatMessage(db.Model):
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        db.CheckConstraint("role IN ('user', 'assistant')", name="ck_chat_message_role"),
+        db.Index("ix_chat_message_conversation_created", "conversation_id", "created_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    conversation_id = db.Column(
+        db.String(36),
+        db.ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role = db.Column(db.String(16), nullable=False)
+    content = db.Column(db.Text, nullable=False)
+    sources = db.Column(db.JSON)
+    intent = db.Column(db.String(50))
+    provider_status = db.Column(db.String(50))
+    model_name = db.Column(db.String(100))
+    prompt_tokens = db.Column(db.Integer)
+    completion_tokens = db.Column(db.Integer)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    conversation = db.relationship("ChatConversation", back_populates="messages")
+    feedback = db.relationship(
+        "ChatbotFeedback",
+        back_populates="message",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class ChatbotRequestUsage(db.Model):
+    __tablename__ = "chatbot_request_usage"
+    __table_args__ = (
+        db.UniqueConstraint("subject_hash", "usage_date", name="uq_chatbot_usage_subject_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    subject_hash = db.Column(db.String(64), nullable=False)
+    usage_date = db.Column(db.Date, nullable=False)
+    request_count = db.Column(db.Integer, nullable=False, default=0)
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class ChatbotFeedback(db.Model):
+    __tablename__ = "chatbot_feedback"
+
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(
+        db.Integer,
+        db.ForeignKey("chat_messages.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    rating = db.Column(db.String(12), nullable=False)
+    comment = db.Column(db.String(500))
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    message = db.relationship("ChatMessage", back_populates="feedback")
+
+
+class ChatbotLead(db.Model):
+    __tablename__ = "chatbot_leads"
+    __table_args__ = (
+        db.Index("ix_chatbot_lead_created", "created_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    conversation_id = db.Column(
+        db.String(36),
+        db.ForeignKey("chat_conversations.id", ondelete="SET NULL"),
+    )
+    full_name = db.Column(db.String(150), nullable=False)
+    email = db.Column(db.String(255), nullable=False, index=True)
+    marketing_consent = db.Column(db.Boolean, nullable=False)
+    consent_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class ChatbotKnowledgeDocument(db.Model):
+    __tablename__ = "chatbot_knowledge_documents"
+    __table_args__ = (
+        db.Index("ix_chatbot_knowledge_active_updated", "is_active", "updated_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(200), nullable=False)
+    content = db.Column(db.Text, nullable=False)
+    category = db.Column(db.String(80), nullable=False, default="general")
+    source_url = db.Column(db.String(500))
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    is_public = db.Column(db.Boolean, nullable=False, default=True)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class ChatbotEvent(db.Model):
+    __tablename__ = "chatbot_events"
+    __table_args__ = (
+        db.Index("ix_chatbot_event_type_created", "event_type", "created_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    conversation_id = db.Column(
+        db.String(36),
+        db.ForeignKey("chat_conversations.id", ondelete="SET NULL"),
+    )
+    event_type = db.Column(db.String(50), nullable=False)
+    metadata_json = db.Column(db.JSON)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
