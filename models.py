@@ -735,6 +735,37 @@ class Certificate(db.Model):
 
     student = db.relationship("User", backref=db.backref("certificates", lazy=True, cascade="all, delete-orphan"))
     course = db.relationship("Course", backref=db.backref("certificates", lazy=True, cascade="all, delete-orphan"))
+
+
+class Credential(db.Model):
+    """Publicly verifiable non-course credentials issued by an administrator."""
+    __tablename__ = "credentials"
+
+    id = db.Column(db.Integer, primary_key=True)
+    credential_type = db.Column(db.String(30), nullable=False, default="certificate")
+    credential_number = db.Column(db.String(60), unique=True, nullable=False)
+    verification_token = db.Column(db.String(100), unique=True, nullable=False)
+
+    holder_name = db.Column(db.String(150), nullable=False)
+    holder_email = db.Column(db.String(150))
+    title = db.Column(db.String(200), nullable=False)
+    organization = db.Column(db.String(200), nullable=False, default="Educational Society")
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    issue_date = db.Column(db.Date, nullable=False)
+    description = db.Column(db.Text)
+    status = db.Column(db.String(20), nullable=False, default="verified")
+    extra_details = db.Column(db.JSON)
+
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc)
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc)
+    )
     
     
 class StudentActivity(db.Model):

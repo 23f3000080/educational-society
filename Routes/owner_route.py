@@ -18,6 +18,7 @@ from models import *
 from flask import Blueprint, request, jsonify, current_app
 from Routes.base_route import token_required, roles_required
 from datetime import datetime, timedelta, timezone
+from sqlalchemy.exc import IntegrityError
 from threading import Thread
 from communication.email_sender import send_query_resolution_email, send_notification_email, send_plain_email
 
@@ -26,6 +27,7 @@ owner_bp = Blueprint("owner", __name__)
 # --------------- Course Picture Upload Helper ---------------
 import os
 import uuid
+import secrets
 from werkzeug.utils import secure_filename, send_file
 
 UPLOAD_FOLDER = "uploads/course_pictures"
@@ -1673,6 +1675,142 @@ def verify_certificate(token):
         "instructor_name": certificate.instructor_name,
         "status": certificate.status or "Verified"
     })
+
+
+def _credential_date(value, field_name, required=False):
+    if not value:
+        if required:
+            raise ValueError(f"{field_name} is required")
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{field_name} must use YYYY-MM-DD format") from error
+
+
+def _credential_payload(credential):
+    return {
+        "id": credential.id,
+        "credential_type": credential.credential_type,
+        "credential_number": credential.credential_number,
+        "verification_token": credential.verification_token,
+        "holder_name": credential.holder_name,
+        "holder_email": credential.holder_email,
+        "title": credential.title,
+        "organization": credential.organization,
+        "start_date": credential.start_date.isoformat() if credential.start_date else None,
+        "end_date": credential.end_date.isoformat() if credential.end_date else None,
+        "issue_date": credential.issue_date.isoformat() if credential.issue_date else None,
+        "description": credential.description,
+        "status": credential.status,
+        "extra_details": credential.extra_details or {},
+    }
+
+
+@owner_bp.route("/api/admin/credentials", methods=["GET", "POST"])
+@token_required
+@roles_required("admin")
+def admin_credentials(current_user):
+    if request.method == "GET":
+        return jsonify([
+            _credential_payload(item)
+            for item in Credential.query.order_by(Credential.created_at.desc()).all()
+        ]), 200
+
+    data = request.get_json(silent=True) or {}
+    required = ("credential_type", "holder_name", "title", "organization")
+    missing = [field for field in required if not str(data.get(field, "")).strip()]
+    if missing:
+        return jsonify({"error": f"Required fields: {', '.join(missing)}"}), 400
+
+    try:
+        issue_date = _credential_date(data.get("issue_date"), "issue_date", required=True)
+        credential = Credential(
+            credential_type=data["credential_type"].strip().lower(),
+            credential_number=data.get("credential_number", "").strip() or
+                f"ESS-{datetime.now().year}-{uuid.uuid4().hex[:10].upper()}",
+            verification_token=secrets.token_urlsafe(24),
+            holder_name=data["holder_name"].strip(),
+            holder_email=data.get("holder_email"),
+            title=data["title"].strip(),
+            organization=data["organization"].strip(),
+            start_date=_credential_date(data.get("start_date"), "start_date"),
+            end_date=_credential_date(data.get("end_date"), "end_date"),
+            issue_date=issue_date,
+            description=data.get("description"),
+            status=data.get("status", "verified").strip().lower(),
+            extra_details=data.get("extra_details") or {},
+        )
+        db.session.add(credential)
+        db.session.commit()
+        return jsonify({"message": "Credential created", "credential": _credential_payload(credential)}), 201
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({"error": str(error)}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Credential number already exists"}), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Credential creation failed")
+        return jsonify({"error": "Credential could not be created"}), 500
+
+
+@owner_bp.route("/api/admin/credentials/<int:credential_id>", methods=["PUT", "DELETE"])
+@token_required
+@roles_required("admin")
+def admin_credential_detail(current_user, credential_id):
+    credential = Credential.query.get(credential_id)
+    if not credential:
+        return jsonify({"error": "Credential not found"}), 404
+
+    if request.method == "DELETE":
+        db.session.delete(credential)
+        db.session.commit()
+        return jsonify({"message": "Credential deleted"}), 200
+
+    data = request.get_json(silent=True) or {}
+    try:
+        for field in ("credential_type", "credential_number", "holder_name", "holder_email", "title",
+                      "organization", "description", "status"):
+            if field in data:
+                value = data[field].strip() if isinstance(data[field], str) else data[field]
+                if field in ("credential_type", "credential_number", "holder_name", "title", "organization", "status") and not value:
+                    db.session.rollback()
+                    return jsonify({"error": f"{field} is required"}), 400
+                setattr(credential, field, value)
+        for field in ("start_date", "end_date", "issue_date"):
+            if field in data:
+                setattr(credential, field, _credential_date(data[field], field, required=field == "issue_date"))
+        if "extra_details" in data:
+            credential.extra_details = data["extra_details"] or {}
+        db.session.commit()
+        return jsonify({"message": "Credential updated", "credential": _credential_payload(credential)}), 200
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({"error": str(error)}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Credential number already exists"}), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Credential update failed")
+        return jsonify({"error": "Credential could not be updated"}), 500
+
+
+@owner_bp.route("/verify-credential/<token>", methods=["GET"])
+def verify_credential(token):
+    credential = Credential.query.filter_by(verification_token=token).first()
+    if not credential:
+        return jsonify({"error": "Credential not found"}), 404
+
+    payload = _credential_payload(credential)
+    payload["valid"] = credential.status == "verified"
+    payload["message"] = (
+        "Credential verified successfully"
+        if payload["valid"] else f"Credential is {credential.status}"
+    )
+    return jsonify(payload), 200
 
 def format_duration(seconds):
     hours = seconds // 3600
