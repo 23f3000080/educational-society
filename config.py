@@ -1,4 +1,8 @@
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
 # from backend.Routes.user_route import CASHFREE_SECRET_KEY
 from cashfree_pg.api_client import Cashfree
 
@@ -17,6 +21,10 @@ class LocalDevelopmentConfig(Config):
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
 
     SECRET_KEY = os.getenv("SECRET_KEY")
+    RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+    EMAIL_FROM = os.getenv("EMAIL_FROM", "noreply@notify.educationalsociety.in")
+    EMAIL_FROM_NAME = os.getenv("EMAIL_FROM_NAME", "Educational Society")
+    OTP_EXPIRY_MINUTES = int(os.getenv("OTP_EXPIRY_MINUTES", "5"))
 
     SECURITY_PASSWORD_HASH = "bcrypt"
     SECURITY_PASSWORD_SALT = os.getenv("SECURITY_PASSWORD_SALT", "this-is-a-password-salt")
@@ -24,9 +32,6 @@ class LocalDevelopmentConfig(Config):
     WTF_CSRF_ENABLED = False
     SECURITY_TOKEN_AUTHENTICATION_HEADER = "Authentication-Token"
     SECURITY_TOKEN_AUTHENTICATION_KEY = "auth_token"
-
-    EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
-    EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
 
     RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID")
     RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET")

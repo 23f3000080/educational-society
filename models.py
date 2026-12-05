@@ -56,9 +56,6 @@ class User(db.Model, UserMixin):
 
     profile_picture = db.Column(db.String(200))
 
-    reset_code = db.Column(db.String(6))
-    reset_code_expiry = db.Column(db.DateTime)
-
     roles = db.relationship(
         'Role',
         secondary='users_roles',
@@ -124,14 +121,22 @@ class QueryModel(db.Model):
 
 class EmailOTP(db.Model):
     __tablename__ = "email_otps"
+    __table_args__ = (
+        db.UniqueConstraint("email", "purpose", name="uq_email_otp_email_purpose"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 
     email = db.Column(db.String(255), nullable=False)
-
-    otp = db.Column(db.String(6), nullable=False)
-
+    purpose = db.Column(db.String(30), nullable=False)
+    otp_hash = db.Column(db.String(64))
     expires_at = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_sent_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    generation_window_started_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    generation_count = db.Column(db.Integer, nullable=False, default=1)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    verified_at = db.Column(db.DateTime)
 
 
 class MobileOTP(db.Model):

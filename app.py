@@ -1,4 +1,3 @@
-from dotenv import load_dotenv
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_security import Security, SQLAlchemyUserDatastore
@@ -23,8 +22,6 @@ from Routes.bootcamp_routes import bootcamp_bp
 from config import LocalDevelopmentConfig
 from models import db, User, Role
 
-
-load_dotenv()
 
 # Setup user datastore
 user_datastore = SQLAlchemyUserDatastore(db, User, Role)

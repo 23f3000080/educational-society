@@ -6,14 +6,32 @@ import uuid, random, string
 import secrets
 import pytz
 from datetime import datetime, timedelta
-from communication.email_sender import send_reset_code_email, send_email_verification_otp
+from communication.email_sender import (
+    EmailDeliveryError,
+    send_password_reset_confirmation_email,
+    send_reset_code_email,
+    send_email_verification_otp,
+    send_welcome_email,
+)
+from services.otp import (
+    OTPDeliveryError,
+    OTPRequestError,
+    issue_email_otp,
+    otp_expiry_minutes,
+    verify_email_otp_code,
+)
 import jwt
 from functools import wraps
 from flask import current_app
 from sqlalchemy.exc import OperationalError
+from sqlalchemy import func
 
 base_bp = Blueprint("base", __name__)
 IST = pytz.timezone("Asia/Kolkata")
+
+
+def _utcnow():
+    return datetime.now(pytz.utc).replace(tzinfo=None)
 
 
 def to_ist_iso(dt_value):
@@ -116,19 +134,18 @@ def roles_required(*allowed_roles):
 def register_user():
     data = request.get_json(silent=True)
     # validate fields are empty or null
-    if not data:
+    if not isinstance(data, dict) or not data:
         return jsonify({"error": "Invalid or missing JSON"}), 400
 
     for key, value in data.items():
         if not value:
             return jsonify({"error": f"Field '{key}' is required"}), 400
+
+    email = data.get("email")
+    if not isinstance(email, str) or not email.strip():
+        return jsonify({"error": "A valid email is required"}), 400
+    email = email.strip().lower()
     
-    # check email verified or not
-    verified = EmailOTP.query.filter_by(email=data.get("email")).first()
-    if verified:
-        return jsonify({"error": "Please verify your email first"}), 400
-
-
     # Validate password length
     if len(data.get("password", "")) < 6:
         return jsonify({"error": "Password must be at least 6 characters long"}), 400
@@ -138,9 +155,17 @@ def register_user():
         return jsonify({"error": "Passwords do not match"}), 400
     
     # validate user exist or not
-    existing_user = User.query.filter_by(email=data.get("email")).first()
+    existing_user = User.query.filter(func.lower(User.email) == email).first()
     if existing_user:
         return jsonify({"error": "* User already exists *"}), 400
+
+    verified = EmailOTP.query.filter_by(
+        email=email,
+        purpose="signup",
+    ).first()
+    now = _utcnow()
+    if not verified or not verified.verified_at or verified.expires_at <= now:
+        return jsonify({"error": "Please verify your email first"}), 400
     
     # add user in database
     first_name = data.get("fullName").split(" ")[0]
@@ -158,9 +183,9 @@ def register_user():
         user_id=user_id,
         first_name=first_name,
         last_name=last_name,
-        email=data.get("email"),
+        email=email,
         password=hashed_password,
-        is_email_verified=False,
+        is_email_verified=True,
         fs_uniquifier=str(uuid.uuid4()),
         is_mobile_verified=False,
         country="N/A",
@@ -170,10 +195,16 @@ def register_user():
     db.session.add(new_user)
     db.session.commit()
     # create userrole
-    user_id = User.query.filter_by(email=data.get("email")).first().id
+    user_id = User.query.filter_by(email=email).first().id
     user_role = UsersRoles(user_id=user_id, role_id=2)  # 2 is the role_id for 'user'
     db.session.add(user_role)
+    verified.verified_at = None
     db.session.commit()
+
+    try:
+        send_welcome_email(new_user.email, new_user.first_name)
+    except EmailDeliveryError:
+        current_app.logger.warning("Welcome email delivery failed")
 
     return jsonify({
         "message": "Registration successful! Redirecting to login...",
@@ -181,49 +212,43 @@ def register_user():
 
 @base_bp.route("/api/auth/send-email-otp", methods=["POST"])
 def send_email_otp_route():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON"}), 400
     email = data.get("email")
 
-    if not email:
+    if not isinstance(email, str) or not email.strip():
         return jsonify({"error": "Email is required"}), 400
+    email = email.strip().lower()
 
-    otp = str(random.randint(100000, 999999))
-    expiry_time = datetime.now() + timedelta(minutes=5)
+    try:
+        issue_email_otp(email, "signup", send_email_verification_otp)
+    except OTPDeliveryError:
+        current_app.logger.warning("Signup OTP email delivery failed")
+        return jsonify({"error": "Unable to deliver the OTP email. Please try again later."}), 503
+    except OTPRequestError as error:
+        return jsonify({"error": str(error)}), error.status_code
 
-    EmailOTP.query.filter_by(email=email).delete()
-
-    db.session.add(
-        EmailOTP(email=email, otp=otp, expires_at=expiry_time)
-    )
-    db.session.commit()
-
-    send_email_verification_otp(
-        to_email=email,
-        otp=otp
-    )
-
-    return jsonify({"message": "OTP sent to your email (valid for 5 minutes)"}), 200
+    return jsonify({
+        "message": f"OTP sent to your email (valid for {otp_expiry_minutes()} minutes)"
+    }), 200
 
 
 
 @base_bp.route("/api/auth/verify-email-otp", methods=["POST"])
 def verify_email_otp():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON"}), 400
     email = data.get("email")
     otp = data.get("otp")
 
-    record = EmailOTP.query.filter_by(email=email, otp=otp).first()
+    if not isinstance(email, str) or not email.strip() or not isinstance(otp, str):
+        return jsonify({"error": "Email and OTP required"}), 400
+    email = email.strip().lower()
 
-    if not record:
-        return jsonify({"error": "Invalid OTP"}), 400
-
-    if datetime.now() > record.expires_at:
-        db.session.delete(record)
-        db.session.commit()
-        return jsonify({"error": "OTP expired. Please resend OTP"}), 400
-
-    db.session.delete(record)
-    db.session.commit()
+    if not verify_email_otp_code(email, otp, "signup"):
+        return jsonify({"error": "Invalid or expired OTP"}), 400
 
     return jsonify({"message": "Email verified successfully"}), 200
 
@@ -297,7 +322,7 @@ def verify_mobile_otp_route(current_user):
 def login_user():
     data = request.get_json(silent=True)
 
-    if not data:
+    if not isinstance(data, dict) or not data:
         return jsonify({"error": "Invalid or missing JSON"}), 400
 
     email = data.get("email")
@@ -545,6 +570,11 @@ def google_signup():
         
         db.session.add(user)
         db.session.commit()
+
+        try:
+            send_welcome_email(user.email, user.first_name)
+        except EmailDeliveryError:
+            current_app.logger.warning("Welcome email delivery failed")
         
         # Generate JWT token
         role = "student"  # New users are students
@@ -682,23 +712,21 @@ def forgot_password():
 
         email = data.get("email")
 
-        if not email:
+        if not isinstance(email, str) or not email.strip():
             return jsonify({"error": "Email is required"}), 400
+        email = email.strip().lower()
 
-        user = User.query.filter_by(email=email).first()
+        user = User.query.filter(func.lower(User.email) == email).first()
         if not user:
             return jsonify({"error": "Email not found"}), 404
 
-        reset_code = ''.join(random.choices(string.digits, k=6))
-        expiry_time = datetime.now() + timedelta(minutes=10)
-
-        user.reset_code = reset_code
-        user.reset_code_expiry = expiry_time
-        db.session.commit()
-
-        print(f"Reset code for {user.email}: {reset_code}")  # For debugging purposes
-        # send email here
-        send_reset_code_email(user.email, reset_code)
+        try:
+            issue_email_otp(user.email, "password_reset", send_reset_code_email)
+        except OTPDeliveryError:
+            current_app.logger.warning("Password reset email delivery failed")
+            return jsonify({"error": "Unable to deliver the reset email. Please try again later."}), 503
+        except OTPRequestError as error:
+            return jsonify({"error": str(error)}), error.status_code
 
         return jsonify({
             "message": "Reset code sent to email"
@@ -712,23 +740,21 @@ def forgot_password():
 @base_bp.route('/api/auth/verify-reset-code', methods=['POST'])
 def verify_reset_code():
     data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON"}), 400
 
     email = data.get("email")
     code = data.get("code")
 
-    if not email or not code:
+    if not isinstance(email, str) or not email.strip() or not code:
         return jsonify({"error": "Email and code required"}), 400
+    email = email.strip().lower()
 
-    user = User.query.filter_by(email=email).first()
-
-    if not user:
+    if not User.query.filter(func.lower(User.email) == email).first():
         return jsonify({"error": "User not found"}), 404
 
-    if user.reset_code != code:
-        return jsonify({"error": "Invalid reset code"}), 400
-
-    if datetime.now() > user.reset_code_expiry:
-        return jsonify({"error": "Reset code expired"}), 400
+    if not isinstance(code, str) or not verify_email_otp_code(email, code, "password_reset"):
+        return jsonify({"error": "Invalid or expired reset code"}), 400
 
     return jsonify({
         "message": "Code verified. Proceed to reset password"
@@ -738,26 +764,45 @@ def verify_reset_code():
 @base_bp.route('/api/auth/reset-password', methods=['POST'])
 def reset_password():
     data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON"}), 400
 
     email = data.get("email")
     new_password = data.get("new_password")
     confirm_password = data.get("confirm_password")
 
-    if not all([email, new_password, confirm_password]):
+    if not all([email, new_password, confirm_password]) or not isinstance(email, str):
+        return jsonify({"error": "All fields required"}), 400
+    email = email.strip().lower()
+    if not email:
         return jsonify({"error": "All fields required"}), 400
 
     if new_password != confirm_password:
         return jsonify({"error": "Passwords do not match"}), 400
 
-    user = User.query.filter_by(email=email).first()
+    user = User.query.filter(func.lower(User.email) == email).first()
     if not user:
         return jsonify({"error": "User not found"}), 404
 
-    user.password = hash_password(new_password)
-    user.reset_code = None
-    user.reset_code_expiry = None
+    reset_proof = EmailOTP.query.filter_by(
+        email=email,
+        purpose="password_reset",
+    ).first()
+    if (
+        not reset_proof
+        or not reset_proof.verified_at
+        or reset_proof.expires_at <= _utcnow()
+    ):
+        return jsonify({"error": "Please verify a valid reset code first"}), 400
 
+    user.password = hash_password(new_password)
+    reset_proof.verified_at = None
     db.session.commit()
+
+    try:
+        send_password_reset_confirmation_email(user.email)
+    except EmailDeliveryError:
+        current_app.logger.warning("Password reset confirmation email delivery failed")
 
     return jsonify({
         "message": "Password reset successful"
