@@ -1,11 +1,11 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, g, request, jsonify
 from flask_login import current_user, login_required
 from models import *
 from flask_security.utils import hash_password, verify_password
 import uuid, random, string
 import secrets
 import pytz
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from communication.email_sender import (
     EmailDeliveryError,
     send_password_reset_confirmation_email,
@@ -61,6 +61,8 @@ def generate_jwt(user, remember_me=False):
         "user_id": user.id,
         "email": user.email,
         "role": user.roles[0].name if user.roles else "user",
+        "fs_uniquifier": user.fs_uniquifier,
+        "jti": uuid.uuid4().hex,
         "exp": datetime.now(pytz.utc) + expiry
     }
 
@@ -99,8 +101,14 @@ def token_required(f):
             if not current_user:
                 return jsonify({"error": "User not found"}), 401
 
+            if payload.get("fs_uniquifier") and payload["fs_uniquifier"] != current_user.fs_uniquifier:
+                return jsonify({"error": "Token revoked"}), 401
+            if payload.get("jti") and RevokedAccessToken.query.filter_by(jti=payload["jti"]).first():
+                return jsonify({"error": "Token revoked"}), 401
             if not current_user.active:
                 return jsonify({"error": "Account suspended"}), 403
+
+            g.jwt_payload = payload
 
         except jwt.ExpiredSignatureError:
             return jsonify({"error": "Token expired"}), 401
@@ -110,6 +118,22 @@ def token_required(f):
         return f(current_user, *args, **kwargs)
 
     return decorated
+
+
+def revoke_access_token(current_user, payload):
+    token_id = payload.get("jti")
+    expires_at = payload.get("exp")
+    if not token_id or not expires_at:
+        return
+    existing = RevokedAccessToken.query.filter_by(jti=token_id).first()
+    if not existing:
+        db.session.add(
+            RevokedAccessToken(
+                jti=token_id,
+                user_id=current_user.id,
+                expires_at=datetime.fromtimestamp(expires_at, timezone.utc),
+            )
+        )
 
 
 # Roles required decorator
@@ -608,41 +632,35 @@ def google_signup():
 @base_bp.route('/api/auth/logout', methods=['POST'])
 @token_required
 def logout_user(current_user):
-
+    revoke_access_token(current_user, g.get("jwt_payload", {}))
     activity = StudentActivity.query.filter_by(
         student_id=current_user.id
     ).first()
 
-    if not activity:
-        return jsonify({
-            "success": False,
-            "message": "Activity record not found"
-        }), 404
-
     now = datetime.now(pytz.utc)
 
-    activity.last_seen_at = now
-    activity.last_logout = now
+    if activity:
+        activity.last_seen_at = now
+        activity.last_logout = now
+        if activity.last_login:
+            activity.session_duration = now - activity.last_login
+    duration_seconds = (
+        int(activity.session_duration.total_seconds())
+        if activity and activity.session_duration
+        else 0
+    )
 
-    # Calculate session duration
-    duration_seconds = 0
-
-    if activity.last_login:
-        duration = now - activity.last_login
-        activity.session_duration = duration
-        duration_seconds = int(duration.total_seconds())
-
-    db.session.commit()    
+    db.session.commit()
 
     return jsonify({
         "success": True,
         "message": "Logout successful",
         "activity": {
             "last_seen_at": activity.last_seen_at.isoformat()
-                if activity.last_seen_at else None,
+                if activity and activity.last_seen_at else None,
 
             "last_logout": activity.last_logout.isoformat()
-                if activity.last_logout else None,
+                if activity and activity.last_logout else None,
 
             "session_duration_seconds": duration_seconds
         }

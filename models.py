@@ -1061,3 +1061,293 @@ class ChatbotEvent(db.Model):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+
+class HRDepartment(db.Model):
+    __tablename__ = "hr_departments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
+class EmployeeProfile(db.Model):
+    __tablename__ = "employee_profiles"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+    department_id = db.Column(db.Integer, db.ForeignKey("hr_departments.id"))
+    employment_type = db.Column(db.String(30), nullable=False)
+    designation = db.Column(db.String(120), nullable=False)
+    personal_email = db.Column(db.String(255))
+    phone = db.Column(db.String(30))
+    joining_date = db.Column(db.Date, nullable=False)
+    end_date = db.Column(db.Date)
+    manager_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    work_mode = db.Column(db.String(30), nullable=False, default="remote")
+    working_hours = db.Column(db.Numeric(4, 2), nullable=False, default=8)
+    monthly_compensation = db.Column(db.Numeric(12, 2))
+    payment_cycle = db.Column(db.String(30))
+    address = db.Column(db.Text)
+    emergency_contact = db.Column(db.String(100))
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    user = db.relationship("User", foreign_keys=[user_id], backref=db.backref("employee_profile", uselist=False))
+    manager = db.relationship("User", foreign_keys=[manager_id])
+    department = db.relationship("HRDepartment")
+
+
+class EmployeeAttendance(db.Model):
+    __tablename__ = "employee_attendance"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "attendance_date", name="uq_employee_attendance_date"),
+        db.CheckConstraint(
+            "check_out_at IS NULL OR check_in_at IS NULL OR check_out_at >= check_in_at",
+            name="ck_employee_attendance_checkout_after_checkin",
+        ),
+        db.Index("ix_employee_attendance_date", "attendance_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    attendance_date = db.Column(db.Date, nullable=False)
+    check_in_at = db.Column(db.DateTime(timezone=True))
+    check_out_at = db.Column(db.DateTime(timezone=True))
+    total_minutes = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(30), nullable=False, default="present")
+    work_mode = db.Column(db.String(30), nullable=False, default="remote")
+    employee_remarks = db.Column(db.Text)
+    admin_remarks = db.Column(db.Text)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    employee = db.relationship("User")
+
+
+class AttendanceCorrection(db.Model):
+    __tablename__ = "attendance_corrections"
+
+    id = db.Column(db.Integer, primary_key=True)
+    attendance_id = db.Column(db.Integer, db.ForeignKey("employee_attendance.id", ondelete="CASCADE"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    correction_type = db.Column(db.String(40), nullable=False)
+    requested_check_in_at = db.Column(db.DateTime(timezone=True))
+    requested_check_out_at = db.Column(db.DateTime(timezone=True))
+    reason = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    admin_remarks = db.Column(db.Text)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    reviewed_at = db.Column(db.DateTime(timezone=True))
+
+    employee = db.relationship("User", foreign_keys=[user_id])
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    attendance = db.relationship("EmployeeAttendance")
+
+
+class LeaveType(db.Model):
+    __tablename__ = "leave_types"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), unique=True, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class EmployeeLeaveBalance(db.Model):
+    __tablename__ = "employee_leave_balances"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "leave_type_id", name="uq_employee_leave_balance_type"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    leave_type_id = db.Column(db.Integer, db.ForeignKey("leave_types.id"), nullable=False)
+    entitled_days = db.Column(db.Numeric(6, 2), nullable=False, default=0)
+    used_days = db.Column(db.Numeric(6, 2), nullable=False, default=0)
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    employee = db.relationship("User")
+    leave_type = db.relationship("LeaveType")
+
+
+class EmployeeLeaveRequest(db.Model):
+    __tablename__ = "employee_leave_requests"
+    __table_args__ = (
+        db.Index("ix_employee_leave_status", "status"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    leave_type_id = db.Column(db.Integer, db.ForeignKey("leave_types.id"), nullable=False)
+    start_date = db.Column(db.Date, nullable=False)
+    end_date = db.Column(db.Date, nullable=False)
+    half_day = db.Column(db.Boolean, nullable=False, default=False)
+    requested_days = db.Column(db.Numeric(6, 2), nullable=False)
+    reason = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    admin_remarks = db.Column(db.Text)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    reviewed_at = db.Column(db.DateTime(timezone=True))
+
+    employee = db.relationship("User", foreign_keys=[user_id])
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    leave_type = db.relationship("LeaveType")
+
+
+class EmployeeTicket(db.Model):
+    __tablename__ = "employee_tickets"
+    __table_args__ = (
+        db.Index("ix_employee_ticket_status", "status"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_ref = db.Column(db.String(32), unique=True, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    subject = db.Column(db.String(200), nullable=False)
+    category = db.Column(db.String(60), nullable=False)
+    priority = db.Column(db.String(20), nullable=False, default="medium")
+    status = db.Column(db.String(30), nullable=False, default="open")
+    sensitive = db.Column(db.Boolean, nullable=False, default=False)
+    assigned_to = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    employee = db.relationship("User", foreign_keys=[user_id])
+    assignee = db.relationship("User", foreign_keys=[assigned_to])
+
+
+class EmployeeTicketMessage(db.Model):
+    __tablename__ = "employee_ticket_messages"
+
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_id = db.Column(db.Integer, db.ForeignKey("employee_tickets.id", ondelete="CASCADE"), nullable=False)
+    author_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    author = db.relationship("User")
+    ticket = db.relationship("EmployeeTicket", backref=db.backref("messages", lazy="select", cascade="all, delete-orphan"))
+
+
+class EmployeeNotification(db.Model):
+    __tablename__ = "employee_notifications"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    title = db.Column(db.String(160), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    notification_type = db.Column(db.String(40), nullable=False, default="account")
+    action_url = db.Column(db.String(255))
+    is_read = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    employee = db.relationship("User", backref=db.backref("employee_notifications", lazy=True, cascade="all, delete-orphan"))
+
+
+class CompanyHoliday(db.Model):
+    __tablename__ = "company_holidays"
+
+    id = db.Column(db.Integer, primary_key=True)
+    holiday_date = db.Column(db.Date, unique=True, nullable=False)
+    name = db.Column(db.String(120), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class HRAnnouncement(db.Model):
+    __tablename__ = "hr_announcements"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(180), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    published_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    author = db.relationship("User")
+
+
+class EmployeeActivationToken(db.Model):
+    __tablename__ = "employee_activation_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    used_at = db.Column(db.DateTime(timezone=True))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    employee = db.relationship("User")
+
+
+class EmployeeLoginThrottle(db.Model):
+    __tablename__ = "employee_login_throttles"
+
+    identifier_hash = db.Column(db.String(64), primary_key=True)
+    failed_attempts = db.Column(db.Integer, nullable=False, default=0)
+    window_started_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    blocked_until = db.Column(db.DateTime(timezone=True))
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
+class RevokedAccessToken(db.Model):
+    __tablename__ = "revoked_access_tokens"
+
+    jti = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    revoked_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class HRAuditLog(db.Model):
+    __tablename__ = "hr_audit_logs"
+    __table_args__ = (
+        db.Index("ix_hr_audit_created_at", "created_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    actor_role = db.Column(db.String(40))
+    action = db.Column(db.String(80), nullable=False)
+    target_type = db.Column(db.String(60), nullable=False)
+    target_id = db.Column(db.String(64))
+    changes_json = db.Column(db.JSON)
+    request_id = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    actor = db.relationship("User")

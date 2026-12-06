@@ -19,6 +19,7 @@ from Routes.student_test_routes import student_test_bp
 from Routes.chatbot_routes import chatbot_bp
 from Routes.admin_live_classManagement import admin_live_class_management_bp
 from Routes.bootcamp_routes import bootcamp_bp
+from Routes.hr_routes import hr_bp
 from config import LocalDevelopmentConfig
 from models import db, User, Role
 
@@ -50,6 +51,7 @@ def create_app():
         app.register_blueprint(chatbot_bp)
         app.register_blueprint(admin_live_class_management_bp)
         app.register_blueprint(bootcamp_bp)
+        app.register_blueprint(hr_bp)
         setup_default_users(user_datastore)
 
     return app
@@ -59,7 +61,14 @@ def setup_default_users(user_datastore):
     """Ensure roles and default users exist"""
 
     # Create roles if they don't exist
-    for role_name, role_desc in [("admin", "Administrator role"), ("user", "Normal user role")]:
+    for role_name, role_desc in [
+        ("admin", "Administrator role"),
+        ("user", "Normal user role"),
+        ("hr_admin", "Human resources administrator"),
+        ("manager", "Employee manager"),
+        ("employee", "Employee portal access"),
+        ("intern", "Intern portal access"),
+    ]:
         if not user_datastore.find_role(role_name):
             user_datastore.create_role(name=role_name, description=role_desc)
 

@@ -25,6 +25,10 @@ class LocalDevelopmentConfig(Config):
     EMAIL_FROM = os.getenv("EMAIL_FROM", "noreply@notify.educationalsociety.in")
     EMAIL_FROM_NAME = os.getenv("EMAIL_FROM_NAME", "Educational Society")
     OTP_EXPIRY_MINUTES = int(os.getenv("OTP_EXPIRY_MINUTES", "5"))
+    EMPLOYEE_PORTAL_URL = os.getenv(
+        "EMPLOYEE_PORTAL_URL",
+        "https://educationalsociety.in/employee/",
+    )
 
     SECURITY_PASSWORD_HASH = "bcrypt"
     SECURITY_PASSWORD_SALT = os.getenv("SECURITY_PASSWORD_SALT", "this-is-a-password-salt")

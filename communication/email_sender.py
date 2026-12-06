@@ -294,6 +294,40 @@ def send_welcome_email(to_email, first_name=None):
     )
 
 
+def send_employee_welcome_email(
+    to_email,
+    employee_name,
+    employee_id,
+    designation,
+    joining_date,
+    activation_url,
+    login_url,
+):
+    subject = "Your Educational Society employee account"
+    body = (
+        f"Hello {employee_name},\n\n"
+        "Your employee portal account has been created. Use the secure link below "
+        "to set your password and activate your account. This link expires in 24 hours."
+    )
+    _send_branded_email(
+        to_email,
+        subject,
+        body,
+        category="Employee onboarding",
+        theme="indigo",
+        details=(
+            ("Employee ID", employee_id),
+            ("Designation", designation),
+            ("Joining date", joining_date),
+        ),
+        actions=(
+            ("Set up your account", activation_url),
+            ("Employee portal login", login_url),
+        ),
+        security=True,
+    )
+
+
 def send_password_reset_confirmation_email(to_email):
     subject = "Your password was reset"
     body = (
